@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>新年福愿 - 手势求福版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- MediaPipe 核心库 -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <!-- 字体 -->
+    <link href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=Noto+Serif+SC:wght@300;700;900&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --poster-red: #8c1b1b;
+            --poster-beige: #f2eee1;
+            --ink: #1a1a1a;
+            --gold: #c5a059;
+        }
+
+        body, html {
+            margin: 0; padding: 0;
+            width: 100%; height: 100%;
+            background-color: var(--poster-red);
+            color: var(--poster-beige);
+            font-family: 'Noto Serif SC', serif;
+            overflow: hidden;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .paper-overlay {
+            position: fixed; inset: 0; pointer-events: none; opacity: 0.1; z-index: 10;
+            background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+        }
+
+        .vertical-text { writing-mode: vertical-rl; text-orientation: mixed; }
+        .brush-font { font-family: 'Ma Shan Zheng', cursive; }
+
+        .poster-container {
+            display: flex; flex-direction: column; align-items: center;
+            width: 100%; height: 100%; padding: 4rem 0;
+            justify-content: space-between;
+        }
+
+        .header-info { text-align: center; letter-spacing: 0.5em; font-size: 0.55rem; opacity: 0.5; }
+
+        /* 核心感应区 */
+        .interaction-block { position: relative; display: flex; flex-direction: column; align-items: center; }
+        
+        .enso-ring {
+            width: 260px; height: 260px; position: relative;
+            display: flex; align-items: center; justify-content: center;
+            border-radius: 50%;
+            overflow: hidden;
+            border: 1px solid rgba(242, 238, 225, 0.1);
+        }
+
+        #input-video {
+            position: absolute;
+            width: 100%; height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+            filter: grayscale(1) contrast(1.2) opacity(0.3) sepia(0.5);
+            pointer-events: none;
+        }
+
+        .enso-svg {
+            position: absolute; inset: 0; transform: rotate(-90deg); z-index: 5;
+        }
+
+        .enso-path-bg { fill: none; stroke: var(--poster-beige); stroke-width: 0.5; opacity: 0.2; }
+        .enso-path-active { fill: none; stroke: var(--poster-beige); stroke-width: 2.5; stroke-dasharray: 800; stroke-dashoffset: 800; transition: stroke-dashoffset 0.1s linear; }
+
+        .center-seal {
+            width: 85px; height: 85px; border-radius: 50%;
+            border: 0.5px solid rgba(242, 238, 225, 0.4);
+            display: flex; align-items: center; justify-content: center;
+            background: rgba(0,0,0,0.2);
+            z-index: 20;
+            transition: all 0.3s ease;
+        }
+
+        /* 状态提示文字 */
+        #status-text {
+            margin-top: 2rem;
+            font-size: 0.65rem;
+            letter-spacing: 0.5em;
+            opacity: 0.3;
+            transition: opacity 0.3s;
+        }
+
+        /* 看到手时的视觉反馈 */
+        .hand-present #main-trigger {
+            border-color: rgba(242, 238, 225, 0.8);
+            background: rgba(242, 238, 225, 0.05);
+        }
+
+        /* 识别到点赞时的视觉反馈 */
+        .detected #main-trigger {
+            transform: scale(0.9);
+            background: rgba(242, 238, 225, 0.2);
+            box-shadow: 0 0 30px rgba(242, 238, 225, 0.4);
+        }
+
+        /* 翻转卡片 */
+        .card-container {
+            position: absolute; bottom: -1000px; left: 50%; transform: translateX(-50%);
+            width: 240px; height: 640px; perspective: 1200px; z-index: 100;
+            transition: bottom 1.2s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        .card-container.active { bottom: 50%; transform: translate(-50%, 50%); }
+        .card-inner { position: relative; width: 100%; height: 100%; transition: transform 1.2s cubic-bezier(0.4, 0, 0.2, 1); transform-style: preserve-3d; transform: rotateY(180deg); }
+        .card-container.flipped .card-inner { transform: rotateY(0deg); }
+        .card-face { position: absolute; width: 100%; height: 100%; backface-visibility: hidden; display: flex; flex-direction: column; box-shadow: 0 40px 100px rgba(0,0,0,0.8); }
+        .card-front { background: var(--poster-beige); color: var(--ink); }
+        .card-back { background: var(--poster-red); transform: rotateY(180deg); display: flex; align-items: center; justify-content: center; }
+        .card-back-circle { width: 120px; height: 120px; border: 1px solid rgba(242, 238, 225, 0.3); border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+        .card-top-accent { height: 8px; background: var(--poster-red); width: 100%; }
+        .card-body { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 2.5rem 1rem; position: relative; border: 0.5px solid rgba(140, 27, 27, 0.1); margin: 6px; }
+        .card-main-fortune { font-size: 2.8rem; color: var(--ink); line-height: 1.1; letter-spacing: 0.15em; white-space: nowrap; }
+        .red-seal { width: 30px; height: 30px; background: #b22222; color: var(--poster-beige); font-size: 0.75rem; font-weight: 900; display: flex; align-items: center; justify-content: center; border-radius: 50%; }
+        .btn-collect { background: var(--poster-red); color: var(--poster-beige); width: 100%; padding: 1.2rem 0; font-size: 0.65rem; letter-spacing: 1.2em; text-indent: 1.2em; border: none; cursor: pointer; }
+
+        .loader-ring { width: 30px; height: 30px; border: 2px solid rgba(242, 238, 225, 0.2); border-top: 2px solid var(--poster-beige); border-radius: 50%; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+    <div class="paper-overlay"></div>
+
+    <div id="guide-ui" class="fixed inset-0 flex flex-col items-center justify-center bg-[var(--poster-red)] z-[200] transition-opacity duration-1000">
+        <h1 class="brush-font text-5xl tracking-[0.5em] mb-16">新年福愿</h1>
+        <button id="enter-btn" class="border border-beige/20 px-14 py-3 text-[0.65rem] tracking-[1em] hover:bg-beige hover:text-red-900 transition-all">
+            求 福
+        </button>
+        <p class="mt-8 text-[10px] opacity-30 tracking-[0.2em]">需授权摄像头 · 环境需明亮</p>
+    </div>
+
+    <div class="poster-container">
+        <header class="header-info">
+            <div class="opacity-40">二 零 二 六</div>
+            <div class="mt-1 tracking-[0.2em] font-light">REVELATION</div>
+        </header>
+
+        <div id="main-interaction" class="interaction-block">
+            <h2 class="brush-font text-4xl tracking-[0.5em] vertical-text h-48 mb-16 opacity-90">
+                竖 起 拇 指
+            </h2>
+
+            <div id="interaction-area" class="enso-ring">
+                <video id="input-video" playsinline muted></video>
+                <div id="loading-overlay" class="absolute inset-0 z-10 bg-black/40 flex items-center justify-center">
+                    <div class="loader-ring"></div>
+                </div>
+                
+                <svg class="enso-svg" viewBox="0 0 280 280">
+                    <path class="enso-path-bg" d="M140,20 C206,20 260,74 260,140 C260,206 206,260 140,260 C74,260 20,206 20,140 C20,74 74,20 140,20" />
+                    <path id="progress-path" class="enso-path-active" d="M140,20 C206,20 260,74 260,140 C260,206 206,260 140,260 C74,260 20,206 20,140 C20,74 74,20 140,20" />
+                </svg>
+
+                <div id="main-trigger" class="center-seal">
+                    <span class="brush-font text-5xl opacity-70">福</span>
+                </div>
+            </div>
+            
+            <div id="status-text">感 应 中...</div>
+        </div>
+
+        <footer class="footer-info">
+            庚 子 岁 · 祈 瑞
+        </footer>
+    </div>
+
+    <div id="card-container" class="card-container">
+        <div class="card-inner">
+            <div class="card-face card-back">
+                <div class="card-back-circle">
+                    <span class="brush-font text-6xl opacity-80">福</span>
+                </div>
+            </div>
+            <div class="card-face card-front">
+                <div class="card-top-accent"></div>
+                <div class="card-body">
+                    <div class="red-seal mb-6">福</div>
+                    <div id="fortune-text" class="brush-font card-main-fortune vertical-text h-[30rem]">
+                        岁序更新万事如意
+                    </div>
+                    <div class="text-[10px] mt-auto opacity-30 tracking-[0.5em]">NEW YEAR 2026</div>
+                </div>
+                <button id="close-card" class="btn-collect">拂袖承愿</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const fortunes = ["岁序更新万事如意", "山河无恙人间皆安", "龙行龘龘前程似锦", "平安喜乐万事胜意", "祥云瑞气百福具臻", "凛冬散尽星河长明", "和气作春芳林新叶", "万物起始春山可望", "心之所向行之所往", "长乐未央永受嘉福", "瑞雪丰年万象更新", "春禧如愿岁岁今朝", "锦绣前程步步生莲", "且以喜乐越过暖冬", "得偿所愿岁岁平安", "吉光片羽顺心而为"];
+
+        const videoElement = document.getElementById('input-video');
+        const progressPath = document.getElementById('progress-path');
+        const cardContainer = document.getElementById('card-container');
+        const fortuneText = document.getElementById('fortune-text');
+        const closeBtn = document.getElementById('close-card');
+        const interactionArea = document.getElementById('interaction-area');
+        const mainInteraction = document.getElementById('main-interaction');
+        const statusText = document.getElementById('status-text');
+        const loadingOverlay = document.getElementById('loading-overlay');
+
+        let hands, camera, isActive = false, detectionStartTime = 0;
+        const TRIGGER_DURATION = 1200, dashMax = 800;
+
+        function onResults(results) {
+            if (loadingOverlay.style.display !== 'none') loadingOverlay.style.display = 'none';
+            if (isActive) return;
+
+            let isHandVisible = results.multiHandLandmarks && results.multiHandLandmarks.length > 0;
+            let isThumbsUp = false;
+
+            if (isHandVisible) {
+                mainInteraction.classList.add('hand-present');
+                statusText.style.opacity = "0.8";
+                statusText.innerText = "已检测到手";
+
+                const landmarks = results.multiHandLandmarks[0];
+                const thumbTip = landmarks[4];
+                const thumbIP = landmarks[3];
+                const thumbMCP = landmarks[2];
+                const indexMCP = landmarks[5];
+                const indexTip = landmarks[8];
+                const middleTip = landmarks[12];
+                const ringTip = landmarks[16];
+                const pinkyTip = landmarks[20];
+
+                // 优化的大拇指检测：大拇指尖必须是手部最高点（y值最小）
+                // 且大拇指尖显著高于食指中指的指尖和指根
+                const isThumbHighest = thumbTip.y < indexTip.y && thumbTip.y < middleTip.y && thumbTip.y < ringTip.y && thumbTip.y < pinkyTip.y;
+                const isThumbExtended = thumbTip.y < thumbIP.y - 0.02;
+
+                if (isThumbHighest && isThumbExtended) {
+                    isThumbsUp = true;
+                    statusText.innerText = "识别福愿中...";
+                    statusText.style.color = "var(--poster-beige)";
+                }
+            } else {
+                mainInteraction.classList.remove('hand-present');
+                statusText.style.opacity = "0.3";
+                statusText.innerText = "寻找感应...";
+            }
+
+            if (isThumbsUp) {
+                mainInteraction.classList.add('detected');
+                if (detectionStartTime === 0) {
+                    detectionStartTime = Date.now();
+                } else {
+                    const elapsed = Date.now() - detectionStartTime;
+                    const ratio = Math.min(elapsed / TRIGGER_DURATION, 1);
+                    progressPath.style.strokeDashoffset = dashMax - (dashMax * ratio);
+                    if (elapsed >= TRIGGER_DURATION) {
+                        triggerFortune();
+                        detectionStartTime = 0;
+                    }
+                }
+            } else {
+                mainInteraction.classList.remove('detected');
+                detectionStartTime = 0;
+                progressPath.style.strokeDashoffset = dashMax;
+            }
+        }
+
+        async function initAI() {
+            try {
+                hands = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+                hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+                hands.onResults(onResults);
+
+                camera = new Camera(videoElement, {
+                    onFrame: async () => { await hands.send({ image: videoElement }); },
+                    width: 480, height: 480
+                });
+                await camera.start();
+            } catch (err) {
+                statusText.innerText = "感应启动失败";
+                console.error(err);
+            }
+        }
+
+        function triggerFortune() {
+            isActive = true;
+            if (navigator.vibrate) navigator.vibrate([50, 80, 50]);
+            const flash = document.createElement('div');
+            flash.className = 'fixed inset-0 bg-white z-[1000] opacity-0 transition-opacity duration-700';
+            document.body.appendChild(flash);
+            setTimeout(() => flash.style.opacity = '1', 10);
+            setTimeout(() => {
+                fortuneText.innerText = fortunes[Math.floor(Math.random() * fortunes.length)];
+                cardContainer.classList.add('active');
+                setTimeout(() => cardContainer.classList.add('flipped'), 400);
+                flash.style.opacity = '0';
+                setTimeout(() => flash.remove(), 700);
+            }, 800);
+        }
+
+        document.getElementById('enter-btn').addEventListener('click', () => {
+            document.getElementById('guide-ui').style.opacity = '0';
+            setTimeout(() => {
+                document.getElementById('guide-ui').style.display = 'none';
+                initAI();
+            }, 1000);
+        });
+
+        closeBtn.addEventListener('click', () => {
+            cardContainer.classList.remove('flipped');
+            setTimeout(() => {
+                cardContainer.classList.remove('active');
+                isActive = false;
+                progressPath.style.strokeDashoffset = dashMax;
+            }, 400);
+        });
+    </script>
+</body>
+</html>
